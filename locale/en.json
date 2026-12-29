@@ -1,0 +1,49 @@
+{
+  "meta": {
+    "title": "Session delete",
+    "description": "Adds Delete session… to the sidebar session context menu. After confirmation DSH permanently deletes the session together with its subagent and side-conversation descendants: conversation logs and session files, cached session details (such as the title), workspace membership, pin/archive state, and workspace-mover migration backups when present. Running work is stopped first. The workspace folder and DSH’s shared attachment store are kept. Only a subagent session whose creator still exists, or a storage backend that cannot delete, is refused."
+  },
+  "menu": {
+    "delete": "Delete session…"
+  },
+  "dialog": {
+    "title": "Delete this session?",
+    "titleBlocked": "Can’t delete this session",
+    "titleFailed": "Deletion didn’t finish",
+    "titleDeleting": "Deleting session…",
+    "loading": "Checking the session’s files…",
+    "body": "“{title}” and its session files will be permanently deleted. This can’t be undone.",
+    "listLabel": "This removes:",
+    "itemFiles": "Conversation log and session files ({size})",
+    "itemCache": "Cached session details (for example the title)",
+    "itemMembership": "Remove it from its workspace and clear its pin and archive status",
+    "itemBackups": "Migration backups for this session and its descendants ({size})",
+    "itemDescendants": "Subagent and side-conversation sessions created by this session ({count})",
+    "keep": "The workspace folder and DSH’s shared attachment store are kept.",
+    "runningNote": "Work still running in this session is stopped before deletion.",
+    "deleting": "Removing the session’s files…",
+    "close": "Close",
+    "cancel": "Cancel",
+    "delete": "Delete permanently",
+    "retry": "Try again",
+    "untitled": "Untitled session"
+  },
+  "reason": {
+    "subagent": "This is a subagent session. Delete the session that created it to remove this one too.",
+    "unsupported": "DSH’s current session storage backend can’t delete sessions.",
+    "missing": "No session files were found. They may already have been deleted."
+  },
+  "error": {
+    "busy": "This session is busy or still owned by an open writer. If this keeps happening, restart DeepSeek Harness and try again.",
+    "timeout": "The session didn’t stop in time. Wait a moment and try again.",
+    "failed": "Deletion didn’t finish; some sessions may already be gone. Try again to remove the rest.",
+    "invalid": "This session can’t be deleted because its identifier is invalid.",
+    "preview": "Couldn’t check this session’s files. Try again.",
+    "internal": "Deletion didn’t finish. Some files or records may already have been removed."
+  },
+  "notify": {
+    "deleted": "Deleted “{title}”",
+    "deletedWarnings": "Deleted “{title}”, but some cleanup steps failed. Some cached data or backups may remain.",
+    "failed": "Couldn’t delete the session: {reason}"
+  }
+}

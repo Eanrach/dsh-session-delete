@@ -1,0 +1,49 @@
+{
+  "meta": {
+    "title": "删除会话",
+    "description": "在侧边栏会话的右键菜单中添加“删除会话…”。确认后 DSH 会永久删除该会话，以及由它创建的子代理和侧边对话后代：对话记录与会话文件、缓存的会话信息（如标题）、工作区归属、置顶与归档状态，以及存在的 workspace-mover 迁移备份。正在运行的工作会先被停止。工作区文件夹与 DSH 的共享附件库会保留。只有创建者仍存在的子代理会话，或无法删除的存储后端会被拒绝。"
+  },
+  "menu": {
+    "delete": "删除会话…"
+  },
+  "dialog": {
+    "title": "删除这个会话？",
+    "titleBlocked": "无法删除此会话",
+    "titleFailed": "删除未完成",
+    "titleDeleting": "正在删除会话…",
+    "loading": "正在检查会话文件…",
+    "body": "“{title}”及其会话文件将被永久删除，此操作无法撤销。",
+    "listLabel": "将删除：",
+    "itemFiles": "对话记录与会话文件（{size}）",
+    "itemCache": "缓存的会话信息（如标题）",
+    "itemMembership": "从工作区移除，并清除置顶和归档状态",
+    "itemBackups": "此会话及其后代会话的迁移备份（{size}）",
+    "itemDescendants": "由该会话创建的子代理及侧边对话会话（{count} 个）",
+    "keep": "工作区文件夹与 DSH 的共享附件库会保留。",
+    "runningNote": "删除前会停止此会话中仍在运行的工作。",
+    "deleting": "正在删除会话文件…",
+    "close": "关闭",
+    "cancel": "取消",
+    "delete": "永久删除",
+    "retry": "重试",
+    "untitled": "未命名会话"
+  },
+  "reason": {
+    "subagent": "这是一个子代理会话。删除创建它的会话时，它也会被一并删除。",
+    "unsupported": "当前 DSH 的会话存储后端不支持删除。",
+    "missing": "未找到会话文件，可能已被删除。"
+  },
+  "error": {
+    "busy": "此会话正忙或仍有未释放的写入句柄。如果反复出现，请重启 DeepSeek Harness 后再试。",
+    "timeout": "会话未在限定时间内停止，请稍等片刻后重试。",
+    "failed": "删除未完成，部分会话可能已被移除。请重试以删除剩余内容。",
+    "invalid": "会话标识无效，无法删除。",
+    "preview": "无法检查此会话的文件，请重试。",
+    "internal": "删除未完成，部分文件或记录可能已被移除。"
+  },
+  "notify": {
+    "deleted": "已删除“{title}”",
+    "deletedWarnings": "已删除“{title}”，但部分清理步骤失败，可能仍有缓存数据或备份残留。",
+    "failed": "无法删除会话：{reason}"
+  }
+}

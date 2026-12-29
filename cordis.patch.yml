@@ -1,0 +1,5 @@
+# session-delete bundle patch: one Host plugin row; the Client half lives in
+# the same package and is declared by dsh.client in package.json.
+- insert:
+    - id: session-delete
+      name: '@local/session-delete'
