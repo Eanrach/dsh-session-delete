@@ -28,7 +28,7 @@ const stringsOf = (locale) => {
 test('manifest, display metadata and packaged runtime files are consistent', () => {
   assert.equal(pkg.name, '@local/session-delete')
   assert.equal(pkg.type, 'module')
-  assert.equal(pkg.version, '1.1.1')
+  assert.equal(pkg.version, '1.1.2')
   assert.equal(pkg.engines.dsh, '^0.4.0-rc.1')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')

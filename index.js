@@ -270,6 +270,90 @@ async function collectDeletionInfo(ctx, id, rootSnapshot) {
 }
 
 /**
+ * Repair the two leftovers that a failed post-delete registry update leaves.
+ *
+ * DSH 0.4 stores Workspace records in the v3 shape
+ * `{ title, defaultEnvironmentId, sessionIds, createdAt, updatedAt }`.
+ * `currentWorkspaceRecord()` rejects any record that still has the v2 `path`
+ * member. A stale `path` field therefore makes `forgetDeletedSessions()` throw
+ * *after* the stored Session history has already been deleted, which surfaces
+ * as `WorkspaceSessionDeleteFailedError` even though the Session is gone.
+ * Remove that key in place, and drop workspace member ids that are no longer
+ * in the registry's header index (e.g. from an earlier interrupted cleanup).
+ *
+ * The table is the registry's own storage-domain table; the update runs on
+ * the registry's operation queue so no other registry write interleaves.
+ */
+async function repairWorkspaceRecords(ctx) {
+  const registry = ctx.workspaceRegistry
+  const table = registry?.table
+  const headers = registry?.headers
+  if (table === undefined || typeof table.entries !== 'function' || typeof table.update !== 'function'
+    || headers === undefined || headers === null || typeof headers.has !== 'function') {
+    return { repairedRecords: 0, prunedSessionIds: [] }
+  }
+  let repairedRecords = 0
+  const pruned = new Set()
+  const repair = async () => {
+    for (const [workspaceId, stored] of [...table.entries()]) {
+      if (stored === null || typeof stored !== 'object') continue
+      const ids = Array.isArray(stored.sessionIds) ? stored.sessionIds : []
+      const kept = ids.filter(sessionId => headers.has(sessionId))
+      if (!('path' in stored) && kept.length === ids.length) continue
+      await table.update(workspaceId, (current) => {
+        if (current === null || typeof current !== 'object') return current
+        const next = { ...current }
+        delete next.path
+        if (Array.isArray(next.sessionIds)) {
+          next.sessionIds = next.sessionIds.filter(sessionId => headers.has(sessionId))
+        }
+        return next
+      })
+      for (const sessionId of ids) if (!headers.has(sessionId)) pruned.add(String(sessionId))
+      repairedRecords += 1
+    }
+    if (typeof registry.requireState === 'function' && typeof registry.setState === 'function') {
+      const state = registry.requireState()
+      if (state !== null && state !== undefined) {
+        const archived = Array.isArray(state.archivedSessionIds) ? state.archivedSessionIds : []
+        const pinned = Array.isArray(state.pinnedSessionIds) ? state.pinnedSessionIds : []
+        const nextArchived = archived.filter(sessionId => headers.has(sessionId))
+        const nextPinned = pinned.filter(sessionId => headers.has(sessionId))
+        if (nextArchived.length !== archived.length || nextPinned.length !== pinned.length) {
+          for (const sessionId of [...archived, ...pinned]) {
+            if (!headers.has(sessionId)) pruned.add(String(sessionId))
+          }
+          await registry.setState({ ...state, archivedSessionIds: nextArchived, pinnedSessionIds: nextPinned })
+        }
+      }
+    }
+  }
+  if (typeof registry.enqueueOperation === 'function') await registry.enqueueOperation(repair)
+  else await repair()
+  return { repairedRecords, prunedSessionIds: [...pruned] }
+}
+
+/** Ids that are neither live nor present in session persistence, using a fresh stat. */
+async function confirmedGoneIds(ctx, ids) {
+  const gone = []
+  for (const rawId of ids) {
+    const id = String(rawId)
+    try {
+      if (optionalService(ctx, 'sessions')?.get?.(id) !== undefined) continue
+    } catch {
+      continue
+    }
+    try {
+      if ((await ctx.sessionPersistence.stat(id)) !== undefined) continue
+    } catch {
+      continue
+    }
+    gone.push(id)
+  }
+  return gone
+}
+
+/**
  * Map the WorkspaceRegistry's documented deletion failures onto the stable
  * codes the Client half localizes. Returns null for an unknown failure.
  */
@@ -460,6 +544,17 @@ async function doDelete(ctx, runtime, payload) {
   }
   runtime.locks.add(id)
   try {
+    // DSH 0.4.0-rc.2 throws from currentWorkspaceRecord() if a v3 workspace
+    // record still carries the legacy `path` field, after the session history
+    // is already gone. Strip it (and prune unindexed member ids left by an
+    // earlier such failure) before asking the registry to delete.
+    let repaired = { repairedRecords: 0, prunedSessionIds: [] }
+    try {
+      repaired = await repairWorkspaceRecords(ctx)
+    } catch (error) {
+      ctx.logger?.warn?.(`session-delete: workspace metadata repair failed: ${errorMessage(error)}`)
+    }
+
     let snapshot
     try {
       snapshot = await ctx.sessionPersistence.stat(id)
@@ -493,12 +588,16 @@ async function doDelete(ctx, runtime, payload) {
       throw mapped ?? error
     }
 
-    const cleanup = await cleanupDeletedSessions(ctx, runtime, deletedIds, mark)
+    const staleGone = await confirmedGoneIds(ctx, repaired.prunedSessionIds)
+    const cleanupIds = [...new Set([...deletedIds, ...staleGone])]
+    const cleanup = await cleanupDeletedSessions(ctx, runtime, cleanupIds, mark)
     const title = typeof payload?.displayTitle === 'string' ? payload.displayTitle.slice(0, 500) : ''
     return {
       sessionId: id,
       title,
       deletedSessionIds: deletedIds,
+      cleanedStaleSessionIds: staleGone,
+      repairedWorkspaceRecords: repaired.repairedRecords,
       removedProjectionCount: cleanup.removedProjectionCount,
       removedBackups: cleanup.removedBackups,
       backupBytes: cleanup.backupBytes,
@@ -516,10 +615,26 @@ async function doDelete(ctx, runtime, payload) {
  */
 export function createRuntime(ctx) {
   const agentHandleRestorers = []
+  // Keep the retained handles across a plugin HMR reload: the new instance
+  // must still be able to release Agents that were created while the previous
+  // instance was installed. Entries whose Agent is no longer live are dropped.
+  const handleStoreKey = Symbol.for('dsh.session-delete.agent-handles')
+  let agentHandles = globalThis[handleStoreKey]
+  if (!(agentHandles instanceof Map)) {
+    agentHandles = new Map()
+    globalThis[handleStoreKey] = agentHandles
+  }
+  try {
+    for (const [sessionId, entry] of agentHandles) {
+      if (raw(ctx.agents?.get?.(sessionId)) !== entry.agent) agentHandles.delete(sessionId)
+    }
+  } catch {
+    agentHandles.clear()
+  }
   const runtime = {
     locks: new Set(),
     /** Latest caller-owned AgentHandle seen per session id. */
-    handles: new Map(),
+    handles: agentHandles,
     mounted: false,
     rpcDispose: undefined,
     /** Sequence of observed session/disposed events, used to detect disposal an owned call triggered. */
@@ -583,7 +698,6 @@ export function createRuntime(ctx) {
           // The registry may already have been replaced during a reload.
         }
       }
-      runtime.handles.clear()
     },
   }
 

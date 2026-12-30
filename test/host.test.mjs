@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { apply, CHANNEL, collectDeletionSet } from '../index.js'
+import { apply, CHANNEL, collectDeletionSet, createRuntime } from '../index.js'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
 const baseTemp = join(testDir, '.tmp')
@@ -250,6 +250,7 @@ async function defaultDelete(world, rootId) {
 
 function freshWorld() {
   const world = createWorld()
+  globalThis[Symbol.for('dsh.session-delete.agent-handles')] = new Map()
   apply(world.ctx)
   return world
 }
@@ -509,6 +510,113 @@ test('invalid, missing, unknown endpoint and concurrent-delete inputs are reject
   gate.resolve()
   const firstResult = await first
   assert.equal(firstResult.ok, true, JSON.stringify(firstResult))
+})
+
+test('repairs a v3 workspace record left with a legacy path field, then deletes successfully', async () => {
+  const world = freshWorld()
+  const id = 'session-record-repair'
+  world.addSession(id)
+  world.addSession('session-older')
+  world.addSession('session-unrelated')
+
+  const records = new Map([
+    ['w-legacy', {
+      title: '综合项目',
+      defaultEnvironmentId: 'env-1',
+      sessionIds: [id, 'session-older', 'session-stale'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-12-30T12:03:51.586Z',
+      path: 'D:\\DSH_workspaces\\DSH_workspace',
+    }],
+    ['w-other', {
+      title: '其他项目',
+      defaultEnvironmentId: 'env-2',
+      sessionIds: [id],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }],
+  ])
+  world.registry.headers = new Map([[id, {}], ['session-older', {}]])
+  let state = {
+    initialized: true,
+    workspaceIds: ['w-legacy', 'w-other'],
+    archivedSessionIds: ['session-stale'],
+    pinnedSessionIds: ['session-stale'],
+  }
+  world.registry.table = {
+    entries() { return records.entries() },
+    async update(key, fn) {
+      const next = fn(records.get(key))
+      records.set(key, next)
+      return next
+    },
+  }
+  world.registry.enqueueOperation = async (fn) => fn()
+  world.registry.requireState = () => state
+  world.registry.setState = async (next) => { state = next }
+  world.projections.set('session-stale', { identity: { id: 'session-stale' }, rows: {} })
+  addBackup(world, 'session-stale')
+
+  let seen = null
+  world.registry.deleteImpl = async (rootId) => {
+    const legacy = records.get('w-legacy')
+    seen = {
+      hasPath: Object.prototype.hasOwnProperty.call(legacy, 'path'),
+      legacyIds: [...legacy.sessionIds],
+      otherIds: [...records.get('w-other').sessionIds],
+      archived: [...state.archivedSessionIds],
+      pinned: [...state.pinnedSessionIds],
+    }
+    if (seen.hasPath) {
+      // Reproduce the rc.2 failure: history is already gone, then the registry
+      // update hits currentWorkspaceRecord() on the v2-shaped v3 record.
+      world.snapshots.delete(rootId)
+      world.removeSessionDirectory(rootId)
+      const error = new Error("workspace 'w-legacy' still has its version 2 record")
+      error.name = 'WorkspaceSessionDeleteFailedError'
+      error.remainingSessionIds = [rootId]
+      throw error
+    }
+    world.snapshots.delete(rootId)
+    world.removeSessionDirectory(rootId)
+    return [rootId]
+  }
+  world.events.length = 0
+
+  const result = await world.handler()('delete', { sessionId: id, displayTitle: 'Repair' })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(seen.hasPath, false, 'the legacy path field is stripped before deleteSession')
+  assert.deepEqual(seen.legacyIds.sort(), [id, 'session-older'].sort(), 'stale member ids are pruned')
+  assert.deepEqual(seen.otherIds, [id])
+  assert.deepEqual(seen.archived, [])
+  assert.deepEqual(seen.pinned, [])
+  assert.equal(result.value.repairedWorkspaceRecords, 1)
+  assert.deepEqual(result.value.cleanedStaleSessionIds, ['session-stale'])
+  assert.equal(world.projections.has(id), false)
+  assert.equal(world.projections.has('session-stale'), false)
+  assert.equal(existsSync(join(world.home, 'workspace-mover', 'backups', 'session-stale.1797689814748.feedface.zstd')), false)
+  assert.deepEqual(removalEvents(world).sort(), [id, 'session-stale'].sort())
+})
+
+test('captured Agent handles survive a plugin reload', async () => {
+  const world = freshWorld()
+  const id = 'session-hmr'
+  world.addSession(id)
+  const handle = await world.agents.create({ sessionId: id })
+  const shared = globalThis[Symbol.for('dsh.session-delete.agent-handles')]
+  assert.equal(shared.size, 1)
+  assert.equal(shared.get(id).handle, handle)
+
+  // Stand-in for the next module instance after an HMR reload: it must see
+  // the previous instance's captured handle for a still-live Agent.
+  const next = createRuntime(world.ctx)
+  assert.equal(next.handles, shared)
+  assert.equal(next.handles.get(id).handle, handle)
+  next.dispose()
+
+  const result = await world.handler()('delete', { sessionId: id })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(world.live.has(id), false)
 })
 
 test.after(() => {
