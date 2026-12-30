@@ -270,16 +270,20 @@ async function collectDeletionInfo(ctx, id, rootSnapshot) {
 }
 
 /**
- * Repair the two leftovers that a failed post-delete registry update leaves.
+ * Clean up leftovers that failed or interrupted deletions leave in Workspace
+ * records.
  *
- * DSH 0.4 stores Workspace records in the v3 shape
- * `{ title, defaultEnvironmentId, sessionIds, createdAt, updatedAt }`.
- * `currentWorkspaceRecord()` rejects any record that still has the v2 `path`
- * member. A stale `path` field therefore makes `forgetDeletedSessions()` throw
- * *after* the stored Session history has already been deleted, which surfaces
- * as `WorkspaceSessionDeleteFailedError` even though the Session is gone.
- * Remove that key in place, and drop workspace member ids that are no longer
- * in the registry's header index (e.g. from an earlier interrupted cleanup).
+ * A Workspace record can still account session ids whose headers are no longer
+ * indexed, for example after an earlier deletion removed the history but could
+ * not finish updating the registry. The archive and pin sets can name the same
+ * missing ids. Remove those ids before deleteSession, so they do not stay
+ * dangling, and let the caller clean their derived stores once their absence
+ * is confirmed.
+ *
+ * A stored record can also carry a legacy `path` member. DSH 0.4.0-rc.2 strips
+ * that unknown key while parsing the stored record, so it is normally absent
+ * from the table here; if a runtime does expose it, remove it because
+ * currentWorkspaceRecord() would reject the record as a version 2 record.
  *
  * The table is the registry's own storage-domain table; the update runs on
  * the registry's operation queue so no other registry write interleaves.

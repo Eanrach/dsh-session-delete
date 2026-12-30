@@ -512,7 +512,7 @@ test('invalid, missing, unknown endpoint and concurrent-delete inputs are reject
   assert.equal(firstResult.ok, true, JSON.stringify(firstResult))
 })
 
-test('repairs a v3 workspace record left with a legacy path field, then deletes successfully', async () => {
+test('prunes dangling workspace members and defensively strips a legacy path field, then deletes successfully', async () => {
   const world = freshWorld()
   const id = 'session-record-repair'
   world.addSession(id)

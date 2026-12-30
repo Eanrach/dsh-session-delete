@@ -59,7 +59,8 @@ dsh plugin --profile desktop add github:Eanrach/dsh-session-delete
 - Host 端通过 `/session-delete` RPC 通道提供 `preview` 和 `delete` 两个端点。`preview` 只读取 `sessionPersistence.stat/list` 等数据，不改动任何状态。
 - Host 端直接调用 `ctx.workspaceRegistry.deleteSession(sessionId)`，由 DSH 负责：计算删除集合（含子代理与侧边对话后代）、派发 `workspace/session-stop`、取得每个成员的删除写锁、删除持久化历史、更新 Workspace 归属/归档/置顶，并派发 `workspace/session-deleted`。
 - DSH 0.4.0-rc.1 的普通 `workspace/session-stop` 监听只取消正在运行的回合（`dsh-agent/src/archive-admission.ts`），不会 dispose 由 SessionController 通过 `agents.create/resume` 创建的 AgentHandle；写句柄仍在时 `deleteSession` 会在取得写锁时抛 `SessionAlreadyOwnedError`（本插件显示“此会话正忙或仍被占用”）。插件会捕获 `agents.create` / `resume` / `createFromData` 返回的句柄，在 `workspace/session-stop` 时按会话集合 dispose 这些 Agent（dispose 是幂等的），让官方流程继续。句柄表放在进程全局，普通热重载后仍保留；从旧版本升级或首次安装时需重启一次 DSH，启动时才会捕获之前已经存活的 Agent。
-- **0.4 工作区记录残留 `path` 字段（v1.1.2 修复）**：DSH 的 v3 workspace 记录如果仍带有旧字段 `path`，`currentWorkspaceRecord()` 会把它当作 v2 记录抛错。该错误发生在 `deleteSession()` 已删除会话历史之后的 `forgetDeletedSessions()` 中，于是界面显示“删除未完成，部分会话可能已被移除”，但会话文件实际已经删除，工作区记录也会留下悬空 id。插件在调用 `deleteSession()` 前删除这条记录的残留 `path` 字段，并清理不在 header 索引中的悬空成员 id（含归档/置顶集合）；已确认消失的成员会一并清理投影缓存和迁移备份。
+- **旧版本遗留的悬空工作区成员（v1.1.2 处理）**：此前中断的删除可能在 Workspace 记录、归档集合或置顶集合中留下已不存在的会话 id。插件在调用 `deleteSession()` 前先剔除不在会话头索引中的成员 id，并把它们从归档/置顶集合中移除。删除成功后再确认这些成员既不在 live `sessions` 中、`sessionPersistence.stat()` 也查不到，随后清理它们的投影缓存和迁移备份；这些悬空 id 会在下一次删除时一并清掉。
+- **关于 `path` 字段**：DSH 0.4.0-rc.2 的存储层按 schema 解析记录时会剥掉未声明的 `path` 键，它不会进入内存中的 Workspace 表。历史 `workspace.json` 的原始文本可能仍保留该键（未重写的记录会原样留在磁盘上），但不影响运行中的注册表；插件保留对内存记录中 `path` 的防御性剥离。
 - 插件还清理投影缓存条目和 `workspace-mover` 迁移备份。若删除部分失败且错误带有 `remainingSessionIds`，插件也会清理已确认删除的成员。
 - 清理由 `session/disposed` 而来的 `api-session/removed` 由会话控制器负责；对冷会话（没有 live 句柄被释放），插件补发同样的 `api-session/removed` 事件，使侧边栏无需刷新即可移除该行。
 - 只删除文件名严格匹配 `<会话 id>.<时间戳>.<十六进制指纹>.<扩展名>` 的 `workspace-mover` 备份；其他会话的备份不会受影响。
@@ -67,7 +68,7 @@ dsh plugin --profile desktop add github:Eanrach/dsh-session-delete
 
 ## 验证
 
-- 共 17 项进程内测试通过，其中 14 项覆盖 Host 逻辑（真实临时文件与模拟服务）：包括级联删除集、预览、运行中会话、子代理限制、能力不支持、Registry 错误映射、部分失败后的清理、会话移除事件、句柄释放（含“未捕获句柄时会 busy”的回归测试）、旧 `path` 字段修复、悬空成员清理、热重载后句柄保留与并发保护。
+- 共 17 项进程内测试通过，其中 14 项覆盖 Host 逻辑（真实临时文件与模拟服务）：包括级联删除集、预览、运行中会话、子代理限制、能力不支持、Registry 错误映射、部分失败后的清理、会话移除事件、句柄释放（含“未捕获句柄时会 busy”的回归测试）、悬空成员清理与 `path` 字段的防御性剥离、热重载后句柄保留与并发保护。
 - Client 注册、清单元数据、图标资源和中英文案键一致性由测试覆盖。
 - 由于本环境没有浏览器控制，未对渲染后的界面做截图或点击验收。
 
